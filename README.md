@@ -32,7 +32,7 @@ To start the backend without file watching, run `npm --prefix server start`.
 
 ## Authentication API
 
-Authentication uses bcrypt-hashed passwords and short-lived HS256 JWTs in the `devtrack_token` HttpOnly cookie. The cookie uses `SameSite=Lax`; it is marked `Secure` in production. The token is not returned in JSON or stored in browser local storage. Logout increments the user's token version, revoking previously issued tokens as well as clearing the current cookie. For cookie-authenticated state-changing requests, send an `Origin` (or `Referer`) matching `CLIENT_ORIGIN`; requests with missing or different origins are rejected. This CSRF check is applied to auth `POST` routes.
+Authentication uses bcrypt-hashed passwords and short-lived HS256 JWTs in the `devtrack_token` HttpOnly cookie. The cookie uses `SameSite=Lax`; it is marked `Secure` in production. The token is not returned in JSON or stored in browser local storage. Logout increments the user's token version, revoking previously issued tokens as well as clearing the current cookie. For cookie-authenticated state-changing requests, send an `Origin` (or `Referer`) matching `CLIENT_ORIGIN`; requests with missing or different origins are rejected. This CSRF check is applied to auth `POST` routes and issue mutations.
 
 All request bodies are JSON. Successful registration and login return a public user object without its password hash:
 
@@ -62,7 +62,7 @@ Invalid bodies return `400` with field-level validation details. Mutating auth r
 - `User`: trimmed name, lowercase unique email, hidden `passwordHash`, and Mongoose timestamps.
 - `Issue`: title, description, status (`open`, `in-progress`, `resolved`, `closed`), priority (`low`, `medium`, `high`, `critical`), required reporter and optional assignee references to `User`, and timestamps.
 
-Issue CRUD routes and frontend authentication screens are not part of this phase.
+The authentication and issue endpoints are connected to the client frontend described below.
 
 ## Issue API
 
@@ -134,14 +134,18 @@ Example update body:
 
 ## Frontend setup
 
-Install client dependencies and start the Vite development server:
+The React 19/Vite client uses React Router, Tailwind CSS, Lucide icons, and Vitest/Testing Library. Install dependencies and start the Vite development server:
 
 ```sh
 npm --prefix client install
 npm --prefix client run dev
 ```
 
-In development, Vite forwards `/api` requests to the backend on port 5000.
+In development, Vite forwards `/api` requests to the backend on port 5000. Set `CLIENT_ORIGIN=http://localhost:5173` in the backend environment for the default Vite origin so the existing CSRF origin check accepts issue mutations.
+
+The frontend provides `/login`, `/register`, and protected `/issues`, `/issues/new`, `/issues/:id`, and `/issues/:id/edit` routes. It restores sessions through `GET /api/auth/me`, sends API requests with `credentials: include`, and never reads or writes JWTs in browser storage. A `401` on a protected API request clears the in-memory user and returns the visitor to login. Issue forms mirror backend title/description/status/priority validation and show request, loading, empty, success, and error states.
+
+There is no user-directory endpoint, so the assignee control accepts a known user ID instead of offering a user picker; leave it blank for an unassigned issue. Search follows the API's MongoDB text-search behavior (token-based rather than substring matching). The frontend has no analytics dashboard and does not display fabricated metrics.
 
 ## Backend tests
 
@@ -152,3 +156,15 @@ npm --prefix server test
 ```
 
 Authentication integration tests use a dedicated `mongodb-memory-server` database and do not read `MONGODB_URI` or connect to the application database. The suite also checks the existing health endpoint.
+
+## Frontend verification
+
+```sh
+npm --prefix client run test -- --run
+npm --prefix client run lint
+npm --prefix client run build
+npm --prefix client audit
+npm --prefix server audit
+```
+
+For manual UI verification, start the backend and client, register an account, sign out and sign back in, refresh to check session restoration, then create, search, filter, sort, edit, and delete an issue. Check validation and API failure messages, a `401` session expiry redirect, keyboard focus and the mobile navigation at narrow viewport widths. If assigning an issue, enter the ID of an existing user; there is no user picker.
