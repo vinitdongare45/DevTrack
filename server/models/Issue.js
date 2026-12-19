@@ -37,6 +37,13 @@ const issueSchema = new mongoose.Schema(
   { timestamps: true },
 )
 
+issueSchema.index({ title: 'text', description: 'text' })
+issueSchema.index({ status: 1, createdAt: -1 })
+issueSchema.index({ priority: 1, createdAt: -1 })
+issueSchema.index({ assignee: 1, createdAt: -1 })
+issueSchema.index({ createdAt: -1, _id: -1 })
+issueSchema.index({ updatedAt: -1, _id: -1 })
+
 const Issue = mongoose.models.Issue || mongoose.model('Issue', issueSchema)
 
 export default Issue

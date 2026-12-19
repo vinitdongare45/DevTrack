@@ -64,6 +64,74 @@ Invalid bodies return `400` with field-level validation details. Mutating auth r
 
 Issue CRUD routes and frontend authentication screens are not part of this phase.
 
+## Issue API
+
+Every `/api/issues` endpoint requires a valid `devtrack_token` cookie. All authenticated users work in one shared issue workspace; issues are not restricted to their reporter or assignee. `POST`, `PATCH`, and `DELETE` also require an `Origin` (or `Referer`) that matches `CLIENT_ORIGIN`, otherwise the existing CSRF protection returns `403`.
+
+Create an issue with `POST /api/issues`:
+
+```json
+{
+  "title": "Login form fails on Safari",
+  "description": "Submitting valid credentials leaves the form loading.",
+  "status": "open",
+  "priority": "high",
+  "assignee": "65a000000000000000000001"
+}
+```
+
+Only `title` is required. `description`, `status`, `priority`, and `assignee` are optional; defaults are an empty description, `open`, and `medium`. Set `assignee` to `null` to leave the issue unassigned. The API always sets `reporter` from the authenticated user; reporter and other unknown fields supplied by clients are rejected.
+
+| Method and path | Behavior | Successful response |
+| --- | --- | --- |
+| `POST /api/issues` | Create an issue; optional assignee must identify an existing user. | `201` with `{ "data": issue }` |
+| `GET /api/issues` | List shared issues with search, filters, sorting, and pagination. | `200` with `{ "data": [...], "meta": { "page", "limit", "total", "totalPages" } }` |
+| `GET /api/issues/:id` | Retrieve one issue. | `200` with `{ "data": issue }` |
+| `PATCH /api/issues/:id` | Update one or more supplied allowlisted fields; empty updates are rejected. Set `assignee` to `null` to clear it. | `200` with `{ "data": issue }` |
+| `DELETE /api/issues/:id` | Delete one issue. | `204` with no response body |
+
+Issue responses populate reporter and assignee with only `_id`, `name`, and `email`. They never include password hashes or token version values. Status values are `open`, `in-progress`, `resolved`, and `closed`; priority values are `low`, `medium`, `high`, and `critical`.
+
+### List query parameters
+
+All parameters are optional and unknown parameters are rejected. Defaults are `page=1`, `limit=10`, `sortBy=createdAt`, and `sortOrder=desc`. `limit` must be between 1 and 100. Page and limit must be positive integers within the safe integer range.
+
+| Parameter | Meaning |
+| --- | --- |
+| `q` | Search terms against the MongoDB text index on title and description. Search is token-based, not arbitrary substring or regex search. |
+| `status` | Exact status filter: `open`, `in-progress`, `resolved`, or `closed`. |
+| `priority` | Exact priority filter: `low`, `medium`, `high`, or `critical`. |
+| `assignee` | Filter by a MongoDB user ObjectId. |
+| `page` | One-based page number. |
+| `limit` | Page size, default 10, maximum 100. |
+| `sortBy` | One of `createdAt`, `updatedAt`, `title`, `status`, or `priority`. |
+| `sortOrder` | `asc` or `desc`; default `desc`. |
+
+Sorting always adds `_id` in the same direction as a deterministic tie-breaker. Invalid ObjectIds, filters, sort fields, directions, pagination values, body fields, and enum values return `400`; missing issues or assignee users return `404`; missing/invalid authentication returns `401`; and a CSRF origin mismatch returns `403`.
+
+Example list request:
+
+```text
+GET /api/issues?q=login&status=open&priority=high&page=1&limit=10&sortBy=updatedAt&sortOrder=desc
+```
+
+Example update body:
+
+```json
+{
+  "status": "in-progress",
+  "assignee": null
+}
+```
+
+### Manual API verification
+
+1. Register or log in using the authentication endpoints above and retain the `devtrack_token` cookie. Send `Origin: http://localhost:5173` for mutation requests when using the default Vite origin.
+2. `POST /api/issues` with a title; verify it returns `201`, has the signed-in user as reporter, and contains only safe populated user fields. Try a bogus assignee ID and confirm `404`.
+3. Use `GET /api/issues` and `GET /api/issues/:id`; try `q`, each filter, sorting in both directions, and multiple page/limit combinations. Confirm response metadata and stable ordering. Search checks MongoDB text matching, not substrings.
+4. `PATCH /api/issues/:id` to change status/priority and set/clear an assignee; try empty, unknown-field, invalid-enum, and client-supplied reporter bodies and confirm `400`.
+5. `DELETE /api/issues/:id` and confirm `204`, then confirm a second read returns `404`. Retry an issue mutation without a login cookie (`401`) and with a missing or untrusted Origin (`403`).
+
 ## Frontend setup
 
 Install client dependencies and start the Vite development server:
