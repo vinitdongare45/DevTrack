@@ -72,4 +72,7 @@ export const api = {
     delete: (id) =>
       request(`/api/issues/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   },
+  analytics: {
+    summary: () => request('/api/analytics/summary'),
+  },
 }

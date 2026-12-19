@@ -1,4 +1,4 @@
-import { Bug, ClipboardList, X } from 'lucide-react'
+import { Bug, ChartNoAxesCombined, ClipboardList, X } from 'lucide-react'
 import { NavLink } from 'react-router-dom'
 
 export function Sidebar({ open, onClose }) {
@@ -28,6 +28,18 @@ export function Sidebar({ open, onClose }) {
         </div>
         <nav className="space-y-1 px-3 py-5">
           <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Workspace</p>
+          <NavLink
+            to="/dashboard"
+            onClick={onClose}
+            className={({ isActive }) =>
+              `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium ${
+                isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-slate-50'
+              }`
+            }
+          >
+            <ChartNoAxesCombined aria-hidden="true" className="h-4 w-4" />
+            Dashboard
+          </NavLink>
           <NavLink
             to="/issues"
             onClick={onClose}

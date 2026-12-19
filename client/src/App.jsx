@@ -9,6 +9,7 @@ import { IssueDetailPage } from './features/issues/IssueDetailPage'
 import { IssueEditPage } from './features/issues/IssueEditPage'
 import { IssueListPage } from './features/issues/IssueListPage'
 import { LoadingState } from './components/States'
+import { DashboardPage } from './features/analytics/DashboardPage'
 
 function App() {
   const { loading } = useAuth()
@@ -24,6 +25,7 @@ function App() {
       <Route element={<ProtectedRoute />}>
         <Route element={<AppLayout />}>
           <Route index element={<Navigate to="/issues" replace />} />
+          <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/issues" element={<IssueListPage />} />
           <Route path="/issues/new" element={<IssueCreatePage />} />
           <Route path="/issues/:id" element={<IssueDetailPage />} />

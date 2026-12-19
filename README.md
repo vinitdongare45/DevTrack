@@ -145,7 +145,49 @@ In development, Vite forwards `/api` requests to the backend on port 5000. Set `
 
 The frontend provides `/login`, `/register`, and protected `/issues`, `/issues/new`, `/issues/:id`, and `/issues/:id/edit` routes. It restores sessions through `GET /api/auth/me`, sends API requests with `credentials: include`, and never reads or writes JWTs in browser storage. A `401` on a protected API request clears the in-memory user and returns the visitor to login. Issue forms mirror backend title/description/status/priority validation and show request, loading, empty, success, and error states.
 
-There is no user-directory endpoint, so the assignee control accepts a known user ID instead of offering a user picker; leave it blank for an unassigned issue. Search follows the API's MongoDB text-search behavior (token-based rather than substring matching). The frontend has no analytics dashboard and does not display fabricated metrics.
+There is no user-directory endpoint, so the assignee control accepts a known user ID instead of offering a user picker; leave it blank for an unassigned issue. Search follows the API's MongoDB text-search behavior (token-based rather than substring matching). The dashboard uses actual API analytics and does not display fabricated metrics.
+
+## Analytics API and dashboard
+
+The authenticated `GET /api/analytics/summary` endpoint returns current counts for all issues in the shared workspace. It uses the same JWT cookie authentication as the issue API; unauthenticated requests return `401`. It does not expose user credentials or full issue records.
+
+Example response:
+
+```json
+{
+  "data": {
+    "totalIssues": 12,
+    "statusCounts": {
+      "open": 4,
+      "in-progress": 3,
+      "resolved": 2,
+      "closed": 3
+    },
+    "priorityCounts": {
+      "low": 2,
+      "medium": 5,
+      "high": 4,
+      "critical": 1
+    },
+    "completionRate": 41.7,
+    "recentlyUpdated": [
+      {
+        "_id": "65a000000000000000000010",
+        "title": "Login form fails on Safari",
+        "status": "in-progress",
+        "priority": "high",
+        "updatedAt": "2026-01-02T10:00:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+Status and priority maps include every supported category and return zero when a category has no issues. `completionRate` is `(resolved + closed) / totalIssues * 100`, and is `0` when the workspace is empty. `recentlyUpdated` contains up to five issues sorted by `updatedAt` descending and `_id` descending, and includes only `_id`, `title`, `status`, `priority`, and `updatedAt`; this is a recent-issues snapshot, not a full activity history.
+
+The protected `/dashboard` page shows the current total, open count, high/critical count, completion rate, status and priority charts, and links to the five recently updated issues. It fetches live data through the credentialed API client and offers loading, empty, retry, and error states. The sidebar links to Dashboard; the page redirects to login when the session is absent or expires.
+
+For manual verification, start the backend and client as described above, sign in, open `/dashboard`, and compare the displayed totals and categories with the issues in the shared workspace. Verify a newly created or updated issue appears in the recent list, open its detail link, then test the empty state with an empty test workspace. Sign out and revisit `/dashboard` to confirm protected navigation. The API integration tests use an isolated in-memory test database.
 
 ## Backend tests
 
@@ -167,4 +209,4 @@ npm --prefix client audit
 npm --prefix server audit
 ```
 
-For manual UI verification, start the backend and client, register an account, sign out and sign back in, refresh to check session restoration, then create, search, filter, sort, edit, and delete an issue. Check validation and API failure messages, a `401` session expiry redirect, keyboard focus and the mobile navigation at narrow viewport widths. If assigning an issue, enter the ID of an existing user; there is no user picker.
+For manual UI verification, start the backend and client, register an account, sign out and sign back in, refresh to check session restoration, then create, search, filter, sort, edit, and delete an issue. Visit `/dashboard` to check live analytics and recent-issue links. Check validation and API failure messages, a `401` session expiry redirect, keyboard focus and the mobile navigation at narrow viewport widths. If assigning an issue, enter the ID of an existing user; there is no user picker.
