@@ -57,6 +57,8 @@ All request bodies are JSON. Successful registration and login return a public u
 
 Invalid bodies return `400` with field-level validation details. Mutating auth requests with a missing or untrusted origin return `403`. Unexpected server failures return a generic `500` message.
 
+Authentication requests are rate limited in memory per direct socket IP (the server does not trust `X-Forwarded-For` or enable Express proxy trust): login and registration each allow 10 requests per 15-minute window. Excess requests return `429` with `Retry-After`. Expired entries are removed during limiter requests, and each limiter is capped at 5,000 active IP entries; while full, new IPs are temporarily rejected until an entry expires. This is a per-process safeguard, not a distributed limit, and production deployments should also configure rate limiting at a trusted edge. JSON request bodies are capped at 100 KB; larger JSON payloads receive `413` with `{"message":"Request body too large"}`.
+
 ## Database models
 
 - `User`: trimmed name, lowercase unique email, hidden `passwordHash`, and Mongoose timestamps.
@@ -143,9 +145,9 @@ npm --prefix client run dev
 
 In development, Vite forwards `/api` requests to the backend on port 5000. Set `CLIENT_ORIGIN=http://localhost:5173` in the backend environment for the default Vite origin so the existing CSRF origin check accepts issue mutations.
 
-The frontend provides `/login`, `/register`, and protected `/issues`, `/issues/new`, `/issues/:id`, and `/issues/:id/edit` routes. It restores sessions through `GET /api/auth/me`, sends API requests with `credentials: include`, and never reads or writes JWTs in browser storage. A `401` on a protected API request clears the in-memory user and returns the visitor to login. Issue forms mirror backend title/description/status/priority validation and show request, loading, empty, success, and error states.
+The frontend provides `/login`, `/register`, and protected `/issues`, `/issues/new`, `/issues/:id`, and `/issues/:id/edit` routes. Protected page components are lazy-loaded and display an accessible loading status while their chunks load. It restores sessions through `GET /api/auth/me`, sends API requests with `credentials: include`, and never reads or writes JWTs in browser storage. A `401` from a protected API request clears the in-memory user and returns the visitor to login; invalid login credentials remain on the form as a normal credential error. Logout clears local auth only after server success or a `401` indicating the session is already invalid. Network/server failures remain visible in the header and the user can retry. Issue forms mirror backend title/description/status/priority validation and show request, loading, empty, success, and error states.
 
-There is no user-directory endpoint, so the assignee control accepts a known user ID instead of offering a user picker; leave it blank for an unassigned issue. Search follows the API's MongoDB text-search behavior (token-based rather than substring matching). The dashboard uses actual API analytics and does not display fabricated metrics.
+The centralized API client supports `AbortSignal`; changing issue-list queries, unmounting a page, or refreshing analytics cancels the outdated request. Intentional cancellation is not displayed as a network error and cannot trigger the global expired-session event. Issue search waits briefly after typing before fetching. If a page becomes unavailable after issues are removed, the list retries at the last available page (or page 1 for an empty result). There is no user-directory endpoint, so the assignee control accepts a known user ID instead of offering a user picker; leave it blank for an unassigned issue. Search follows the API's MongoDB text-search behavior (token-based rather than substring matching). The dashboard uses actual API analytics and does not display fabricated metrics.
 
 ## Analytics API and dashboard
 
@@ -185,7 +187,7 @@ Example response:
 
 Status and priority maps include every supported category and return zero when a category has no issues. `completionRate` is `(resolved + closed) / totalIssues * 100`, and is `0` when the workspace is empty. `recentlyUpdated` contains up to five issues sorted by `updatedAt` descending and `_id` descending, and includes only `_id`, `title`, `status`, `priority`, and `updatedAt`; this is a recent-issues snapshot, not a full activity history.
 
-The protected `/dashboard` page shows the current total, open count, high/critical count, completion rate, status and priority charts, and links to the five recently updated issues. It fetches live data through the credentialed API client and offers loading, empty, retry, and error states. The sidebar links to Dashboard; the page redirects to login when the session is absent or expires.
+The protected `/dashboard` page shows the current total, open count, high/critical count, completion rate, status and priority charts, and links to the five recently updated issues. The status chart has a visible label/count legend outside the chart area; both charts display explicit no-issues messages when the workspace is empty. It fetches live data through the credentialed API client and offers loading, retry, and error states. The sidebar links to Dashboard; the page redirects to login when the session is absent or expires.
 
 For manual verification, start the backend and client as described above, sign in, open `/dashboard`, and compare the displayed totals and categories with the issues in the shared workspace. Verify a newly created or updated issue appears in the recent list, open its detail link, then test the empty state with an empty test workspace. Sign out and revisit `/dashboard` to confirm protected navigation. The API integration tests use an isolated in-memory test database.
 
@@ -209,4 +211,8 @@ npm --prefix client audit
 npm --prefix server audit
 ```
 
+The production build lazy-loads protected pages and keeps the analytics/Recharts code in a separate dashboard chunk. Before Phase 6, the initial JavaScript bundle was 821.67 kB minified / 240.69 kB gzip. After Phase 6 corrective changes, the initial JavaScript bundle is 360.12 kB / 112.12 kB gzip, and the separately loaded dashboard/Recharts chunk is 444.41 kB / 125.24 kB gzip. Vite's normal 500 kB chunk warning threshold is unchanged; the production build emitted no oversized-chunk warning.
+
 For manual UI verification, start the backend and client, register an account, sign out and sign back in, refresh to check session restoration, then create, search, filter, sort, edit, and delete an issue. Visit `/dashboard` to check live analytics and recent-issue links. Check validation and API failure messages, a `401` session expiry redirect, keyboard focus and the mobile navigation at narrow viewport widths. If assigning an issue, enter the ID of an existing user; there is no user picker.
+
+To exercise the additional hardening, submit more than 100 KB of JSON and verify the `413` response; repeat login/registration attempts from one client and verify `429` plus `Retry-After` after the configured threshold; simulate a network failure during logout and retry; and test logout after an expired session. Integration tests use isolated MongoMemoryServer instances and never target the configured application database or Atlas demonstration data.

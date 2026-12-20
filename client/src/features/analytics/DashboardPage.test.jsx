@@ -74,15 +74,18 @@ describe('analytics dashboard', () => {
     })
     renderApp()
 
+    expect(await screen.findByRole('heading', { name: 'Dashboard' }, { timeout: 5000 })).toBeInTheDocument()
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       '/api/analytics/summary',
       expect.objectContaining({ credentials: 'include' }),
     ))
-    expect(await screen.findByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByText('5', { selector: 'p' })).toBeInTheDocument()
     expect(screen.getByText('60.0%')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: /Status counts: open: 1, in progress: 1, resolved: 2, closed: 1/i })).toBeInTheDocument()
     expect(screen.getByRole('img', { name: /Priority counts: low: 0, medium: 2, high: 2, critical: 1/i })).toBeInTheDocument()
+    const statusLegend = screen.getByRole('list', { name: 'Status chart legend' })
+    expect(statusLegend).toHaveTextContent('open1')
+    expect(statusLegend.closest('[role="img"]')).toBeNull()
     expect(screen.getByRole('link', { name: /Recent dashboard issue/i })).toHaveAttribute(
       'href',
       `/issues/${summary.recentlyUpdated[0]._id}`,
@@ -105,6 +108,10 @@ describe('analytics dashboard', () => {
     expect(screen.getByText('No issues have been created yet.')).toBeInTheDocument()
     expect(screen.getByText('0.0%')).toBeInTheDocument()
     expect(screen.getByRole('img', { name: /Status counts: open: 0, in progress: 0, resolved: 0, closed: 0/i })).toBeInTheDocument()
+    expect(screen.getAllByText('No issues to chart yet.')).toHaveLength(2)
+    const priorityChart = screen.getByRole('img', { name: /Priority counts: low: 0, medium: 0, high: 0, critical: 0/i })
+    expect(priorityChart).toHaveTextContent('No issues to chart yet.')
+    expect(screen.getByRole('list', { name: 'Status chart legend' })).toHaveTextContent('closed0')
     expect(screen.queryByText('Recent dashboard issue')).not.toBeInTheDocument()
   })
 

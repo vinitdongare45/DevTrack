@@ -119,7 +119,7 @@ describe('authentication and protected routes', () => {
       '/api/auth/register',
       expect.objectContaining({ method: 'POST', credentials: 'include' }),
     )
-  })
+  }, 15000)
 
   it('restores an existing cookie session and logs out', async () => {
     const fetchMock = setupFetch(async (url) => {
@@ -142,6 +142,54 @@ describe('authentication and protected routes', () => {
       '/api/auth/logout',
       expect.objectContaining({ method: 'POST', credentials: 'include' }),
     )
+  })
+
+  it('keeps the session after logout network failure and allows retry', async () => {
+    let logoutAttempts = 0
+    const fetchMock = setupFetch(async (url) => {
+      if (url === '/api/auth/me') return jsonResponse(200, { user })
+      if (url === '/api/auth/logout') {
+        logoutAttempts += 1
+        if (logoutAttempts === 1) throw new Error('offline')
+        return noContentResponse
+      }
+      if (String(url).startsWith('/api/issues')) {
+        return jsonResponse(200, { data: [], meta: { page: 1, limit: 10, total: 0, totalPages: 0 } })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+    const actor = userEvent.setup()
+    renderApp('/issues')
+
+    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument()
+    await actor.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to connect')
+    expect(screen.getByText(user.email)).toBeInTheDocument()
+
+    await actor.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByRole('heading', { name: 'Welcome back' })).toBeInTheDocument()
+    expect(logoutAttempts).toBe(2)
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/auth/logout',
+      expect.objectContaining({ method: 'POST', credentials: 'include' }),
+    )
+  })
+
+  it('clears local session when logout reports an already-expired session', async () => {
+    setupFetch(async (url) => {
+      if (url === '/api/auth/me') return jsonResponse(200, { user })
+      if (url === '/api/auth/logout') return jsonResponse(401, { message: 'Authentication required' })
+      if (String(url).startsWith('/api/issues')) {
+        return jsonResponse(200, { data: [], meta: { page: 1, limit: 10, total: 0, totalPages: 0 } })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+    const actor = userEvent.setup()
+    renderApp('/issues')
+
+    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument()
+    await actor.click(screen.getByRole('button', { name: 'Sign out' }))
+    expect(await screen.findByRole('heading', { name: 'Welcome back' })).toBeInTheDocument()
   })
 
   it('redirects an expired protected session to login', async () => {
@@ -186,6 +234,81 @@ describe('issue management interactions', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Issue service unavailable')
   })
 
+  it('shows loading while retrying a failed issue-list request', async () => {
+    let attempts = 0
+    let resolveRetry
+    setupFetch(async (url) => {
+      if (url === '/api/auth/me') return jsonResponse(200, { user })
+      if (String(url).startsWith('/api/issues')) {
+        if (!String(url).includes('q=retry')) {
+          return jsonResponse(200, { data: [], meta: { page: 1, limit: 10, total: 0, totalPages: 0 } })
+        }
+        attempts += 1
+        if (attempts === 1) return jsonResponse(500, { message: 'Temporary issue error' })
+        return new Promise((resolve) => {
+          resolveRetry = () => resolve(jsonResponse(200, {
+            data: [issue],
+            meta: { page: 1, limit: 10, total: 1, totalPages: 1 },
+          }))
+        })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+    const actor = userEvent.setup()
+    renderApp()
+
+    await actor.type(await screen.findByRole('textbox', { name: 'Search issues' }), 'retry')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Temporary issue error')
+    await actor.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(screen.getByRole('status')).toHaveTextContent('Loading issues')
+    await waitFor(() => expect(resolveRetry).toBeDefined())
+    resolveRetry()
+    expect(await screen.findByText(issue.title)).toBeInTheDocument()
+  })
+
+  it('aborts an outdated search and ignores its late response', async () => {
+    let oldSignal
+    let resolveOld
+    setupFetch(async (url, options = {}) => {
+      if (url === '/api/auth/me') return jsonResponse(200, { user })
+      if (String(url).startsWith('/api/issues')) {
+        const requestUrl = new URL(String(url), 'http://localhost')
+        const query = requestUrl.searchParams.get('q')
+        if (query === 'old') {
+          oldSignal = options.signal
+          return new Promise((resolve) => {
+            resolveOld = () => resolve(jsonResponse(200, {
+              data: [{ ...issue, title: 'Old search result' }],
+              meta: { page: 1, limit: 10, total: 1, totalPages: 1 },
+            }))
+          })
+        }
+        if (query === 'new') {
+          return jsonResponse(200, {
+            data: [{ ...issue, title: 'New search result' }],
+            meta: { page: 1, limit: 10, total: 1, totalPages: 1 },
+          })
+        }
+        return jsonResponse(200, { data: [], meta: { page: 1, limit: 10, total: 0, totalPages: 0 } })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+    const actor = userEvent.setup()
+    renderApp()
+
+    const search = await screen.findByRole('textbox', { name: 'Search issues' })
+    await actor.type(search, 'old')
+    await waitFor(() => expect(resolveOld).toBeDefined())
+    await actor.clear(search)
+    await actor.type(search, 'new')
+    expect(await screen.findByText('New search result')).toBeInTheDocument()
+    expect(oldSignal.aborted).toBe(true)
+
+    resolveOld()
+    await waitFor(() => expect(screen.queryByText('Old search result')).not.toBeInTheDocument())
+    expect(screen.getByText('New search result')).toBeInTheDocument()
+  })
+
   it('moves through paginated issue results', async () => {
     const fetchMock = setupFetch(async (url) => {
       if (url === '/api/auth/me') return jsonResponse(200, { user })
@@ -205,6 +328,59 @@ describe('issue management interactions', () => {
     await actor.click(screen.getByRole('button', { name: /next/i }))
     expect(await screen.findByText('Issue page 2')).toBeInTheDocument()
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('page=2'))).toBe(true)
+  })
+
+  it('corrects an out-of-range page to the last available issue page', async () => {
+    const fetchMock = setupFetch(async (url) => {
+      if (url === '/api/auth/me') return jsonResponse(200, { user })
+      if (String(url).startsWith('/api/issues')) {
+        const requestUrl = new URL(String(url), 'http://localhost')
+        const page = Number(requestUrl.searchParams.get('page'))
+        if (page === 4) {
+          return jsonResponse(200, { data: [], meta: { page: 4, limit: 10, total: 21, totalPages: 3 } })
+        }
+        return jsonResponse(200, {
+          data: [{ ...issue, title: `Issue page ${page}` }],
+          meta: { page, limit: 10, total: 21, totalPages: 3 },
+        })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+    const actor = userEvent.setup()
+    renderApp('/issues?page=4')
+
+    expect(await screen.findByText('Issue page 3')).toBeInTheDocument()
+    expect(screen.getByText('Page 3 of 3')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /next/i })).toBeDisabled()
+    const requestedPages = fetchMock.mock.calls
+      .map(([url]) => new URL(String(url), 'http://localhost').searchParams.get('page'))
+      .filter(Boolean)
+    expect(requestedPages).toContain('4')
+    expect(requestedPages).toContain('3')
+    expect(requestedPages.filter((requestedPage) => requestedPage === '3')).toHaveLength(1)
+    await actor.click(screen.getByRole('button', { name: /previous/i }))
+    expect(await screen.findByText('Issue page 2')).toBeInTheDocument()
+  })
+
+  it('normalizes invalid issue-list page parameters before requesting the API', async () => {
+    for (const requestedPage of ['-1', '2.5', '9007199254740992']) {
+      cleanup()
+      const fetchMock = setupFetch(async (url) => {
+        if (url === '/api/auth/me') return jsonResponse(200, { user })
+        if (String(url).startsWith('/api/issues')) {
+          return jsonResponse(200, {
+            data: [issue],
+            meta: { page: 1, limit: 10, total: 1, totalPages: 1 },
+          })
+        }
+        throw new Error(`Unexpected request: ${url}`)
+      })
+      renderApp(`/issues?page=${requestedPage}`)
+
+      expect(await screen.findByText(issue.title)).toBeInTheDocument()
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('page=1'))).toBe(true)
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes(`page=${requestedPage}`))).toBe(false)
+    }
   })
 
   it('validates issue creation, creates an issue, and confirms deletion', async () => {

@@ -310,4 +310,3 @@ test('query validation rejects invalid enums, limits, IDs, unknown fields, and i
   )
   assert.equal(textOperators.status, 200)
 })
-

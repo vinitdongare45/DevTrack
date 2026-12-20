@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Activity, CheckCircle2, CircleDot, RefreshCw, ShieldAlert } from 'lucide-react'
 import {
@@ -47,7 +47,7 @@ function MetricCard({ label, value, detail, icon: Icon, accent }) {
   )
 }
 
-function ChartPanel({ title, description, children, summary }) {
+function ChartPanel({ title, description, children, summary, legend }) {
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
       <div className="mb-5">
@@ -57,8 +57,23 @@ function ChartPanel({ title, description, children, summary }) {
       <div role="img" aria-label={summary} className="h-64 w-full">
         {children}
       </div>
+      {legend}
       <p className="sr-only">{summary}</p>
     </section>
+  )
+}
+
+function StatusLegend({ data }) {
+  return (
+    <ul aria-label="Status chart legend" className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {data.map(({ name, count }) => (
+        <li key={name} className="flex items-center gap-2 text-sm text-slate-600">
+          <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: statusColors[name] }} />
+          <span className="capitalize">{name.replace('-', ' ')}</span>
+          <span className="ml-auto font-semibold text-slate-900">{count}</span>
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -66,37 +81,43 @@ export function DashboardPage() {
   const [summary, setSummary] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const activeRequest = useRef(null)
+  const requestId = useRef(0)
 
-  const fetchSummary = useCallback(async () => {
+  const loadSummary = useCallback(async () => {
+    activeRequest.current?.abort()
+    const controller = new AbortController()
+    activeRequest.current = controller
+    const currentRequestId = ++requestId.current
+    setLoading(true)
+    setError('')
     try {
-      const { data } = await api.analytics.summary()
-      return { data, error: '' }
+      const { data } = await api.analytics.summary({ signal: controller.signal })
+      if (requestId.current === currentRequestId) setSummary(data)
     } catch (requestError) {
-      return { data: null, error: requestError.message }
+      if (requestError.name !== 'AbortError' && requestId.current === currentRequestId) {
+        setSummary(null)
+        setError(requestError.message)
+      }
+    } finally {
+      if (requestId.current === currentRequestId) {
+        activeRequest.current = null
+        setLoading(false)
+      }
     }
   }, [])
 
-  const loadSummary = useCallback(async () => {
-    setLoading(true)
-    setError('')
-    const result = await fetchSummary()
-    setSummary(result.data)
-    setError(result.error)
-    setLoading(false)
-  }, [fetchSummary])
-
   useEffect(() => {
     let active = true
-    fetchSummary().then((result) => {
-      if (!active) return
-      setSummary(result.data)
-      setError(result.error)
-      setLoading(false)
+    queueMicrotask(() => {
+      if (active) loadSummary()
     })
     return () => {
       active = false
+      requestId.current += 1
+      activeRequest.current?.abort()
     }
-  }, [fetchSummary])
+  }, [loadSummary])
 
   if (loading) return <LoadingState label="Loading analytics…" />
   if (error) {
@@ -137,32 +158,41 @@ export function DashboardPage() {
           title="Issues by status"
           description="Current distribution across the issue lifecycle"
           summary={`Status counts: ${statusSummary}. Total issues: ${summary.totalIssues}.`}
+          legend={<StatusLegend data={statusData} />}
         >
-          <ResponsiveContainer width="100%" height="100%">
-            <PieChart>
-              <Pie data={statusData} dataKey="count" nameKey="name" innerRadius={66} outerRadius={94} paddingAngle={3} stroke="none">
-                {statusData.map((entry) => <Cell key={entry.name} fill={statusColors[entry.name]} />)}
-              </Pie>
-              <Tooltip formatter={(value, name) => [value, String(name).replace('-', ' ')]} />
-            </PieChart>
-          </ResponsiveContainer>
+          {summary.totalIssues === 0 ? (
+            <div className="flex h-full items-center justify-center text-sm text-slate-500">No issues to chart yet.</div>
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie data={statusData} dataKey="count" nameKey="name" innerRadius={66} outerRadius={94} paddingAngle={3} stroke="none">
+                  {statusData.map((entry) => <Cell key={entry.name} fill={statusColors[entry.name]} />)}
+                </Pie>
+                <Tooltip formatter={(value, name) => [value, String(name).replace('-', ' ')]} />
+              </PieChart>
+            </ResponsiveContainer>
+          )}
         </ChartPanel>
         <ChartPanel
           title="Issues by priority"
           description="Current issue count at each priority level"
           summary={`Priority counts: ${prioritySummary}.`}
         >
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={priorityData} margin={{ top: 8, right: 12, left: -18, bottom: 4 }}>
-              <CartesianGrid stroke="#eef2f7" vertical={false} />
-              <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748b' }} axisLine={false} tickLine={false} />
-              <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#64748b' }} axisLine={false} tickLine={false} />
-              <Tooltip />
-              <Bar dataKey="count" name="Issues" radius={[6, 6, 0, 0]}>
-                {priorityData.map((entry) => <Cell key={entry.name} fill={priorityColors[entry.name]} />)}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
+          {summary.totalIssues === 0 ? (
+            <div className="flex h-full items-center justify-center text-sm text-slate-500">No issues to chart yet.</div>
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={priorityData} margin={{ top: 8, right: 12, left: -18, bottom: 4 }}>
+                <CartesianGrid stroke="#eef2f7" vertical={false} />
+                <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 12, fill: '#64748b' }} axisLine={false} tickLine={false} />
+                <Tooltip />
+                <Bar dataKey="count" name="Issues" radius={[6, 6, 0, 0]}>
+                  {priorityData.map((entry) => <Cell key={entry.name} fill={priorityColors[entry.name]} />)}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          )}
         </ChartPanel>
       </div>
 

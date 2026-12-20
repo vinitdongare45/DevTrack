@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, Plus, Search, SlidersHorizontal } from 'lucide-react'
 import { EmptyState, ErrorState, LoadingState } from '../../components/States'
@@ -7,6 +7,10 @@ import { issuePriorities, issueStatuses } from './issueSchemas'
 import { useIssues } from './useIssues'
 
 const initialFilters = { q: '', status: '', priority: '', sortBy: 'createdAt', sortOrder: 'desc' }
+const initialPageFromUrl = (value) => {
+  const parsed = Number(value)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 1
+}
 
 export function IssueListPage() {
   const [searchParams] = useSearchParams()
@@ -19,18 +23,36 @@ export function IssueListPage() {
     sortBy: searchParams.get('sortBy') || 'createdAt',
     sortOrder: searchParams.get('sortOrder') || 'desc',
   }))
-  const [page, setPage] = useState(Number(searchParams.get('page')) || 1)
+  const [searchQuery, setSearchQuery] = useState(filters.q)
+  const [page, setPage] = useState(() => initialPageFromUrl(searchParams.get('page')))
   const notice = location.state?.notice || ''
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchQuery(filters.q), 250)
+    return () => clearTimeout(timer)
+  }, [filters.q])
+
   const params = {
     page,
     limit: 10,
-    ...(filters.q ? { q: filters.q } : {}),
+    ...(searchQuery ? { q: searchQuery } : {}),
     ...(filters.status ? { status: filters.status } : {}),
     ...(filters.priority ? { priority: filters.priority } : {}),
     sortBy: filters.sortBy,
     sortOrder: filters.sortOrder,
   }
   const { data: issues, meta, loading, error, reload } = useIssues(params)
+
+  useEffect(() => {
+    let active = true
+    if (!loading && !error && meta && page !== meta.page) {
+      queueMicrotask(() => {
+        if (active) setPage(meta.page)
+      })
+    }
+    return () => {
+      active = false
+    }
+  }, [error, loading, meta, page])
 
   const updateFilter = (event) => {
     setFilters((current) => ({ ...current, [event.target.name]: event.target.value }))
@@ -41,6 +63,7 @@ export function IssueListPage() {
     setFilters(initialFilters)
     setPage(1)
   }
+  const currentPage = meta?.page ?? page
 
   return (
     <div>
@@ -139,10 +162,10 @@ export function IssueListPage() {
           </div>
           {meta && (
             <nav aria-label="Issue pagination" className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-sm text-slate-500">Page {meta.page} of {Math.max(meta.totalPages, 1)}</p>
+              <p className="text-sm text-slate-500">Page {currentPage} of {Math.max(meta.totalPages, 1)}</p>
               <div className="flex gap-2">
-                <button type="button" disabled={page <= 1} onClick={() => setPage((current) => current - 1)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"><ChevronLeft aria-hidden="true" className="h-4 w-4" />Previous</button>
-                <button type="button" disabled={page >= meta.totalPages} onClick={() => setPage((current) => current + 1)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">Next<ChevronRight aria-hidden="true" className="h-4 w-4" /></button>
+                <button type="button" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"><ChevronLeft aria-hidden="true" className="h-4 w-4" />Previous</button>
+                <button type="button" disabled={currentPage >= meta.totalPages} onClick={() => setPage(currentPage + 1)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">Next<ChevronRight aria-hidden="true" className="h-4 w-4" /></button>
               </div>
             </nav>
           )}

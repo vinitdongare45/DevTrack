@@ -5,13 +5,18 @@ import { useAuth } from '../features/auth/useAuth'
 export function Header() {
   const { user, logout } = useAuth()
   const [logoutError, setLogoutError] = useState('')
+  const [loggingOut, setLoggingOut] = useState(false)
 
   const signOut = async () => {
+    if (loggingOut) return
     setLogoutError('')
+    setLoggingOut(true)
     try {
       await logout()
     } catch (error) {
       setLogoutError(error.message)
+    } finally {
+      setLoggingOut(false)
     }
   }
 
@@ -29,11 +34,13 @@ export function Header() {
         <button
           type="button"
           onClick={signOut}
-          className="ml-2 flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-100"
+          disabled={loggingOut}
+          aria-busy={loggingOut}
+          className="ml-2 flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-100 disabled:cursor-wait disabled:opacity-60"
           aria-label="Sign out"
         >
           <LogOut aria-hidden="true" className="h-4 w-4" />
-          <span className="sr-only xl:not-sr-only">Sign out</span>
+          <span className="sr-only xl:not-sr-only">{loggingOut ? 'Signing out…' : 'Sign out'}</span>
         </button>
       </div>
     </header>

@@ -8,7 +8,7 @@ import issueRoutes from './routes/issueRoutes.js'
 
 const app = express()
 
-app.use(express.json())
+app.use(express.json({ limit: '100kb' }))
 app.use(cookieParser())
 app.use('/api/health', healthRoutes)
 app.use('/api/analytics', analyticsRoutes)
